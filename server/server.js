@@ -6,9 +6,52 @@ import process from "node:process";
 import { createFalClient } from "@fal-ai/client";
 import { MongoClient } from "mongodb";
 import multer from "multer";
+import jwt from "jsonwebtoken";
 
 // Load environment variables
 dotenv.config();
+
+const JWT_SECRET = process.env.JWT_SECRET;
+const DEMO_USERNAME = process.env.DEMO_USERNAME;
+
+const bcrypt = (await import("bcryptjs")).default;
+
+function generateToken(user) {
+  return jwt.sign(
+    {
+      id: user._id?.toString() || "demo-user",
+      email: user.email || user.username,
+    },
+    JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+}
+
+function authenticateToken(req, res, next) {
+  const authHeader = req.headers.authorization;
+  const token = authHeader && authHeader.split(" ")[1];
+
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      message: "Please log in to continue.",
+    });
+  }
+
+  jwt.verify(token, JWT_SECRET, (err, user) => {
+    if (err) {
+      return res.status(403).json({
+        success: false,
+        message: "Your session has expired. Please log in again.",
+      });
+    }
+
+    req.user = user;
+    next();
+  });
+}
+
+const DEMO_PASSWORD = process.env.DEMO_PASSWORD;
 
 const app = express();
 // const PORT = 5000;
@@ -32,6 +75,7 @@ const mongoClient = new MongoClient(process.env.MONGODB_URI);
 
 let db;
 let creationsCollection;
+let usersCollection;
 
 // Middleware
 // app.use(cors({
@@ -133,8 +177,147 @@ app.get("/api/status", (req, res) => {
   });
 });
 
+app.post("/api/register", async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
+
+    if (!name || !email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Name, email, and password are required.",
+      });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters long.",
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const existingUser = await usersCollection.findOne({
+      email: normalizedEmail,
+    });
+
+    if (existingUser) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+
+    const newUser = {
+      name: name.trim(),
+      email: normalizedEmail,
+      password: hashedPassword,
+      createdAt: new Date(),
+    };
+
+    const result = await usersCollection.insertOne(newUser);
+
+    const token = generateToken({
+      _id: result.insertedId,
+      email: normalizedEmail,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: "Account created successfully.",
+      token,
+      user: {
+        id: result.insertedId,
+        name: newUser.name,
+        email: newUser.email,
+      },
+    });
+  } catch (error) {
+    console.error("Registration error:", error);
+    res.status(500).json({
+      success: false,
+      message: "Unable to create account.",
+    });
+  }
+});
+
+app.post("/api/login", async (req, res) => {
+  try {
+    const { email, password, username } = req.body;
+
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        message: "Password is required.",
+      });
+    }
+
+    // Shared demo account for assignment evaluation
+    if (
+      DEMO_USERNAME &&
+      DEMO_PASSWORD &&
+      (email || username) === DEMO_USERNAME &&
+      password === DEMO_PASSWORD
+    ) {
+      const token = generateToken({ username: DEMO_USERNAME });
+
+      return res.json({
+        success: true,
+        message: "Demo login successful.",
+        token,
+        user: {
+          name: "GoStudio Demo User",
+          username: DEMO_USERNAME,
+        },
+      });
+    }
+
+    // Registered user login
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        message: "Email is required.",
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    const user = await usersCollection.findOne({
+      email: normalizedEmail,
+    });
+
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid email or password.",
+      });
+    }
+
+    const token = generateToken(user);
+
+    res.json({
+      success: true,
+      message: "Login successful.",
+      token,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+      },
+    });
+  } catch (error) {
+    console.error("Login error:", error);
+    res.status(500).json({
+      success: false,
+      message: "Unable to log in.",
+    });
+  }
+});
+
 // Dynamic creation history
-app.get("/api/history", async (req, res) => {
+app.get("/api/history", authenticateToken, async (req, res) => {
   try {
     if (!checkDatabase(res)) return;
 
@@ -159,7 +342,7 @@ app.get("/api/history", async (req, res) => {
 });
 
 // IMAGE GENERATION + TEXT-TO-VIDEO + IMAGE-TO-VIDEO
-app.post("/api/generate", upload.single("image"), async (req, res) => {
+app.post("/api/generate", authenticateToken, upload.single("image"), async (req, res) => {
   try {
     if (!checkDatabase(res)) return;
 
@@ -330,7 +513,7 @@ If none is available, explain the access issue.`
 });
 
 // IMAGE EDITING
-app.post("/api/edit", upload.single("image"), async (req, res) => {
+app.post("/api/edit", authenticateToken, upload.single("image"), async (req, res) => {
   try {
     if (!checkDatabase(res)) return;
 
@@ -439,6 +622,7 @@ async function startServer() {
 
     db = mongoClient.db("gostudio");
     creationsCollection = db.collection("creations");
+    usersCollection = db.collection("users");
 
     console.log("MongoDB connected successfully!");
 

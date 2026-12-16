@@ -14,6 +14,19 @@ function App() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [activeView, setActiveView] = useState('creative')
 
+  // Authentication
+  const [authToken, setAuthToken] = useState(
+    () => sessionStorage.getItem('sia_token') || ''
+  )
+  const [authUser, setAuthUser] = useState(null)
+  const [showAuthModal, setShowAuthModal] = useState(false)
+  const [authMode, setAuthMode] = useState('login')
+  const [authName, setAuthName] = useState('')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authLoading, setAuthLoading] = useState(false)
+
   const [historyItems, setHistoryItems] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState('')
@@ -23,6 +36,78 @@ function App() {
   const [filePreview, setFilePreview] = useState('')
 
   const fileInputRef = useRef(null)
+
+  // Handle login and registration
+  const handleAuthSubmit = async (event) => {
+    event.preventDefault()
+    setAuthError('')
+    setAuthLoading(true)
+
+    try {
+      const isRegistering = authMode === 'register'
+
+      const response = await fetch(
+        `${API_URL}/api/${isRegistering ? 'register' : 'login'}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(
+            isRegistering
+              ? {
+                  name: authName,
+                  email: authEmail,
+                  password: authPassword,
+                }
+              : {
+                  email: authEmail,
+                  username: authEmail,
+                  password: authPassword,
+                }
+          ),
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Authentication failed.')
+      }
+
+      sessionStorage.setItem('sia_token', data.token)
+      setAuthToken(data.token)
+      setAuthUser(data.user)
+      setShowAuthModal(false)
+
+      setAuthName('')
+      setAuthEmail('')
+      setAuthPassword('')
+      setAuthError('')
+    } catch (error) {
+      setAuthError(error.message || 'Something went wrong.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  // Open login modal
+const openLogin = () => {
+  setAuthMode('login')
+  setAuthError('')
+  setShowAuthModal(true)
+}
+
+// Log out
+const handleLogout = () => {
+  sessionStorage.removeItem('sia_token')
+  setAuthToken('')
+  setAuthUser(null)
+  setHistoryItems([])
+  setMessages([])
+  setPrompt('')
+  setActiveView('creative')
+}
 
   // Backend connection
   useEffect(() => {
@@ -86,26 +171,12 @@ function App() {
 
   // Load MongoDB history
   const handleHistory = async () => {
-    if (isGenerating) return
+  if (isGenerating) return
 
-    setActiveView('history')
-    setHistoryLoading(true)
-    setHistoryError('')
-
-    try {
-      const response = await fetch(`${API_URL}/api/history`)
-      const data = await response.json()
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || 'Could not load history.')
-      }
-
-      setHistoryItems(data.history || [])
-    } catch (error) {
-      setHistoryError(error.message)
-    } finally {
-      setHistoryLoading(false)
-    }
+  if (!authToken) {
+    setAuthMode('login')
+    setShowAuthModal(true)
+    return
   }
 
   // Open saved creation
@@ -151,7 +222,11 @@ function App() {
   // Refresh history after saving
   const refreshHistory = async () => {
     try {
-      const response = await fetch(`${API_URL}/api/history`)
+      const response = await fetch(`${API_URL}/api/history`, {
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      })
       const data = await response.json()
 
       if (response.ok && data.success) {
@@ -169,6 +244,13 @@ function App() {
     const userPrompt = prompt.trim()
 
     if (!userPrompt || isGenerating) return
+
+    // Require login before creating content
+    if (!authToken) {
+      setAuthMode('login')
+      setShowAuthModal(true)
+      return
+    }
 
     if (backendStatus !== 'Backend connected') {
       setMessages((previous) => [
@@ -238,12 +320,15 @@ function App() {
       }
 
       const response = await fetch(requestUrl, {
-        method: 'POST',
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken}`,
         ...(needsUpload ? {} : {
-          headers: { 'Content-Type': 'application/json' }
+          'Content-Type': 'application/json',
         }),
-        body: requestBody
-      })
+      },
+      body: requestBody
+    })
 
       const data = await response.json()
 
@@ -354,14 +439,39 @@ function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <div className="profile">
-            <div className="avatar">U</div>
-            <div>
-              <strong>My Workspace</strong>
-              <small>Creative Studio</small>
-            </div>
+        <div className="profile">
+          <div className="avatar">
+            {authUser?.name?.charAt(0).toUpperCase() || 'U'}
+          </div>
+
+          <div className="profile-info">
+            <strong>
+              {authToken
+                ? authUser?.name || 'Demo User'
+                : 'Guest User'}
+            </strong>
+            <small>
+              {authToken ? 'Signed in' : 'Creative Studio'}
+            </small>
           </div>
         </div>
+
+        {!authToken ? (
+          <button
+            className="sidebar-auth-button"
+            onClick={openLogin}
+          >
+            Log in / Sign up
+          </button>
+        ) : (
+          <button
+            className="sidebar-auth-button"
+            onClick={handleLogout}
+          >
+            Log out
+          </button>
+        )}
+      </div>
       </aside>
 
       {/* MAIN CONTENT */}
@@ -688,6 +798,98 @@ function App() {
         )}
 
       </main>
+
+      {/* LOGIN AND REGISTRATION MODAL */}
+      {showAuthModal && (
+        <div className="auth-overlay">
+          <div className="auth-modal">
+            <button
+              type="button"
+              className="auth-close"
+              onClick={() => setShowAuthModal(false)}
+            >
+              ✕
+            </button>
+
+            <div className="auth-icon">✦</div>
+
+            <h2>
+              {authMode === 'login' ? 'Welcome back' : 'Create your account'}
+            </h2>
+
+            <p>
+              {authMode === 'login'
+                ? 'Log in to continue creating with SiaAI.'
+                : 'Join SiaAI and bring your creative ideas to life.'}
+            </p>
+
+            <form onSubmit={handleAuthSubmit}>
+              {authMode === 'register' && (
+                <input
+                  type="text"
+                  placeholder="Your name"
+                  value={authName}
+                  onChange={(event) => setAuthName(event.target.value)}
+                  required
+                />
+              )}
+
+              <input
+                type="text"
+                placeholder={
+                  authMode === 'login'
+                    ? 'Email or demo username'
+                    : 'Email address'
+                }
+                value={authEmail}
+                onChange={(event) => setAuthEmail(event.target.value)}
+                required
+              />
+
+              <input
+                type="password"
+                placeholder="Password"
+                value={authPassword}
+                onChange={(event) => setAuthPassword(event.target.value)}
+                required
+              />
+
+              {authError && (
+                <p className="auth-error">{authError}</p>
+              )}
+
+              <button
+                type="submit"
+                className="auth-submit"
+                disabled={authLoading}
+              >
+                {authLoading
+                  ? 'Please wait...'
+                  : authMode === 'login'
+                    ? 'Log in'
+                    : 'Create account'}
+              </button>
+            </form>
+
+            <div className="auth-switch">
+              {authMode === 'login'
+                ? "Don't have an account?"
+                : 'Already have an account?'}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(authMode === 'login' ? 'register' : 'login')
+                  setAuthError('')
+                }}
+              >
+                {authMode === 'login' ? 'Sign up' : 'Log in'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }
