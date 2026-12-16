@@ -11,7 +11,8 @@ import multer from "multer";
 dotenv.config();
 
 const app = express();
-const PORT = 5000;
+// const PORT = 5000;
+const PORT = process.env.PORT || 5000;
 
 // Validate environment variables
 if (!process.env.FAL_KEY) {
@@ -33,8 +34,15 @@ let db;
 let creationsCollection;
 
 // Middleware
+// app.use(cors({
+//   origin: "http://localhost:5173"
+// }));
+
 app.use(cors({
-  origin: "http://localhost:5173"
+  origin: [
+    "http://localhost:5173",
+    "https://ushakanadi2002.github.io"
+  ]
 }));
 
 app.use(express.json({ limit: "2mb" }));
