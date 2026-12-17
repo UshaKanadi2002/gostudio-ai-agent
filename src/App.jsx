@@ -171,12 +171,37 @@ const handleLogout = () => {
 
   // Load MongoDB history
   const handleHistory = async () => {
-  if (isGenerating) return
+    if (isGenerating) return
 
-  if (!authToken) {
-    setAuthMode('login')
-    setShowAuthModal(true)
-    return
+    if (!authToken) {
+      setAuthMode('login')
+      setShowAuthModal(true)
+      return
+    }
+
+    setActiveView('history')
+    setHistoryLoading(true)
+    setHistoryError('')
+
+    try {
+      const response = await fetch(`${API_URL}/api/history`, {
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      })
+
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Unable to load history.')
+      }
+
+      setHistoryItems(data.history || [])
+    } catch (error) {
+      setHistoryError(error.message || 'Could not load history.')
+    } finally {
+      setHistoryLoading(false)
+    }
   }
 
   // Open saved creation
@@ -219,23 +244,26 @@ const handleLogout = () => {
     setActiveView('creative')
   }
 
-  // Refresh history after saving
-  const refreshHistory = async () => {
-    try {
-      const response = await fetch(`${API_URL}/api/history`, {
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
-      })
-      const data = await response.json()
+  
+// Refresh history after saving
+const refreshHistory = async () => {
+  try {
+    const response = await fetch(`${API_URL}/api/history`, {
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+    })
 
-      if (response.ok && data.success) {
-        setHistoryItems(data.history || [])
-      }
-    } catch (error) {
-      console.error('History refresh failed:', error)
+    const data = await response.json()
+
+    if (response.ok && data.success) {
+      setHistoryItems(data.history || [])
     }
+  } catch (error) {
+    console.error('History refresh failed:', error)
   }
+}
+
 
   // Generate image, edit image or generate video
   const handleSubmit = async (event) => {
@@ -894,4 +922,4 @@ const handleLogout = () => {
   )
 }
 
-export default App
+export default App 
